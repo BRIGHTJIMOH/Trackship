@@ -1,3 +1,4 @@
+import {locationSnap} from './location-snap.mjs';
 import {websiteTeam} from './website-team.mjs';
 import {isReactionPhase,reactionStillRelevant,reactionAccessible,notificationView} from './push/reaction-notifications.mjs';
 import {shipmentReactions} from './shipment-reactions.mjs';
@@ -254,12 +255,14 @@ export async function operations(db, {
   const team=await websiteTeam(db,{authorize:adminAccess.authorize,audit:adminAccess.audit,body});
   const videos=await websiteVideos(db,{authorize:adminAccess.authorize,body});
   const liveMap=liveOperations(db,{env,authorize:async req=>{const session=await adminAccess.authorize(req,{operator:false,regional:true});if(session.regional)return {id:session.actor,role:'operations',states:session.states};return {id:session.actor,role:'super-admin'};}});
+  const snap=await locationSnap(db,{owner,rider,job,body,features:mobile,env});
   const reactions=await shipmentReactions(db,{owner,rider,job,body,env,onChanged:()=>push.kick()});
   const contactAccess=deliveryContacts(db,{owner,rider,job});
   await initializeTestDispatch(db);
   const testRemovalAccess=testShipments(db,{authorize:adminAccess.authorize,body,testModeAllowed:!walletControlEnabled&&!(providers.paymentReady&&providers.mode==='live')});
   const router = async function route(req, res, url, send) {
     const path = url.pathname;
+    if(await snap(req,path,send))return true;
     if(await reactions(req,path,send))return true;
     const eventLookup=path.match(/^\/api\/v4\/(vendor|rider)\/notifications\/([a-f0-9-]{36})$/);
     if(eventLookup&&req.method==='GET'){

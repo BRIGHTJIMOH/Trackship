@@ -29,6 +29,7 @@ export function createStaticHandler(root){
         '/communication-cards.mjs':'communication-cards.mjs',
         '/referrals.mjs':'referrals.mjs',
         '/shipment-reactions.mjs':'shipment-reactions.mjs',
+        '/location-snap.mjs':'location-snap.mjs',
         '/location-card.mjs':'location-card.mjs',
         '/location-preference.mjs':'location-preference.mjs',
         '/reaction-options.mjs':'reaction-options.mjs',

@@ -5,7 +5,7 @@ import {newTransport} from '../web/lifecycle.mjs';
 import {configuredRoute} from './rider-route-fixture.mjs';
 test('mobile switches default off and require owner, CSRF and current revision',async()=>{
  const f=await adminFixture();try{
- assert.deepEqual(await(await f.api('/api/mobile-features')).json(),{revision:0,bulkShipments:false,receiveParcel:false});
+ assert.deepEqual(await(await f.api('/api/mobile-features')).json(),{revision:0,bulkShipments:false,receiveParcel:false,locationSnap:false});
  const owner=await f.login(),value={revision:0,bulkShipments:true,receiveParcel:true};
  assert.equal((await f.api('/api/admin/mobile-features',value)).status,401);
  assert.equal((await f.api('/api/admin/mobile-features',value,{cookie:owner.cookie})).status,403);

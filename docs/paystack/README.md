@@ -47,5 +47,6 @@ Provider tests inject a fake HTTP transport. Workflow tests exercise the local H
 1. [Bidding schema and agreement service](sections/01-bidding.md)
 2. [Authenticated offers and checkout](sections/02-offers-checkout.md)
 3. [Payouts, refunds, BullMQ and owner reporting](sections/03-payouts-refunds-worker.md)
+4. [Admin Console Payments interface](sections/04-admin-payments.md)
 
-Section 3 documents the current separate default-off live gate and worker setup. These backend changes have not been deployed or enabled in production. The existing mobile app still needs bidding screens, and the console needs a frontend for the new financial reporting endpoints.
+Section 3 documents the current separate default-off live gate and worker setup. These backend changes have not been deployed or enabled in production. Section 4 adds the owner console reporting interface. The existing mobile app still needs bidding screens.

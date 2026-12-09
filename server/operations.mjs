@@ -156,7 +156,7 @@ export async function operations(db, {
   async function verifyFunding(reference, result) {
     const row = await db.prepare('SELECT * FROM payments WHERE reference=?').get(reference);
     if (!row) fail('Payment reference not found.', 404);
-    if (typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id <= 0 || result.status !== 'success' || result.reference !== reference || result.currency !== 'NGN' || result.amount !== row.amount || result.domain !== row.mode) fail('Payment was not confirmed for the expected amount, currency and environment.', 409);
+    if (!result || typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id <= 0 || result.status !== 'success' || result.reference !== reference || result.currency !== 'NGN' || result.amount !== row.amount || result.domain !== row.mode) fail('Payment was not confirmed for the expected amount, currency and environment.', 409);
     return await transaction(async () => {
       const current = await db.prepare('SELECT * FROM payments WHERE reference=?').get(reference);
       if (current.status === 'paid') return await getShipment(current.shipment_id);
@@ -640,8 +640,11 @@ export async function operations(db, {
         });
         return true;
       }
-      const publicUrl = publicOrigin;
-      if (!publicUrl || !publicUrl.startsWith('https://')) fail('A public HTTPS address must be configured before accepting payments.', 503);
+      let callback;
+      try {
+        callback = new URL('/payment-return', publicOrigin);
+        if (callback.protocol !== 'https:' || callback.username || callback.password) throw new Error();
+      } catch { fail('A public HTTPS address must be configured before accepting payments.', 503); }
       // Keep one active reference per delivery. Retrying initialization uses the same reference.
       let ref = s.payment.reference;
       if (!ref) {
@@ -678,13 +681,16 @@ export async function operations(db, {
         amount: s.payment.amount,
         currency: 'NGN',
         reference: ref,
-        callback_url: publicUrl + '/payment-return',
+        callback_url: callback.href,
         metadata: {
           shipment_id: s.id
         }
       });
-      const checkout = new URL(result.authorization_url);
-      if (checkout.protocol !== 'https:' || !['checkout.paystack.com', 'standard.paystack.co'].includes(checkout.hostname)) fail('The payment provider returned an unexpected checkout address.', 502);
+      let checkout;
+      try {
+        checkout = new URL(result?.authorization_url);
+        if (checkout.protocol !== 'https:' || checkout.username || checkout.password || checkout.port || !['checkout.paystack.com', 'standard.paystack.co'].includes(checkout.hostname)) throw new Error();
+      } catch { fail('The payment provider returned an unexpected checkout address.', 502); }
       await db.prepare('UPDATE payments SET checkout_url=? WHERE reference=?').run(checkout.href, ref);
       send(200, {
         authorizationUrl: checkout.href,

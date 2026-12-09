@@ -112,3 +112,44 @@ test('failed delivery preserves custody and funding while vendor can approve a r
   assert.equal(earnings.entries.length,0);
  }finally{await f.close();}
 });
+
+test('Paystack verification rejects mismatched evidence and never trusts a webhook amount',async()=>{
+ const f=await fixture();try{
+  const {s,token}=await create(f);
+  const endpoint=`/api/v3/shipments/${s.id}`;
+  const stranger=await(await f.call('/api/workspaces',{})).json();
+  assert.equal((await f.call(endpoint+'/pay',{email:'vendor@example.com'},stranger.token)).status,404);
+  const checkout=await(await f.call(endpoint+'/pay',{email:'vendor@example.com',amount:1},token)).json();
+  const original=f.p.charges.get(checkout.reference);
+  assert.equal(original.amount,1000000);
+  for(const patch of [{amount:1},{currency:'USD'},{domain:'live'},{reference:'other'},{id:0},{status:'pending'}]){
+   f.p.verify=async()=>({...original,...patch});
+   assert.equal((await f.call(endpoint+'/verify-payment',{},token)).status,409);
+   const snapshot=await(await f.call('/api/v3/shipments/snapshot',{ids:[s.id]},token)).json();
+   assert.equal(snapshot.shipments[0].payment.status,'pending');
+  }
+  f.p.verify=async()=>null;
+  assert.equal((await f.call(endpoint+'/verify-payment',{},token)).status,409);
+  f.p.verify=async()=>({...original,amount:1});
+  const payload=JSON.stringify({event:'charge.success',data:{reference:checkout.reference,amount:original.amount}});
+  const signature=createHmac('sha512',f.p.webhookKey).update(payload).digest('hex');
+  assert.equal((await fetch(f.base+'/api/payments/webhook',{method:'POST',headers:{'Content-Type':'application/json','x-paystack-signature':signature},body:payload})).status,409);
+  f.p.verify=async()=>original;
+  assert.equal((await f.call(endpoint+'/verify-payment',{},token)).status,200);
+  assert.equal((await f.call(endpoint+'/verify-payment',{},token)).status,200);
+ }finally{await f.close();}
+});
+
+test('Paystack rejects malformed checkout redirects and normalizes the configured callback URL',async()=>{
+ const f=await fixture(provider(),{TRACKSHIP_PUBLIC_URL:'https://pilot.trackship.test/'});try{
+  const {s,token}=await create(f);
+  let callback;
+  for(const url of ['not a URL','http://checkout.paystack.com/pay','https://checkout.paystack.com.evil.test/pay','https://user:password@checkout.paystack.com/pay','https://checkout.paystack.com:444/pay']){
+   f.p.initialize=async p=>{callback=p.callback_url;return {authorization_url:url};};
+   assert.equal((await f.call(`/api/v3/shipments/${s.id}/pay`,{email:'vendor@example.com'},token)).status,502);
+  }
+  assert.equal(callback,'https://pilot.trackship.test/payment-return');
+  f.p.initialize=async()=>({authorization_url:'https://checkout.paystack.com/safe'});
+  assert.equal((await f.call(`/api/v3/shipments/${s.id}/pay`,{email:'vendor@example.com'},token)).status,200);
+ }finally{await f.close();}
+});

@@ -26,9 +26,21 @@ android {
         release { minifyEnabled false; signingConfig null }
     }
 }
+// Public build-time API address. Validate before it can enter the APK; never accept credentials.
+def serviceOrigin = System.getenv('SENDRACK_API_ORIGIN') ?: 'https://sendrack-api.onrender.com'
+try {
+    def uri = new java.net.URI(serviceOrigin)
+    if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.query || uri.fragment || !(uri.path in ['', '/']) || !(uri.port in [-1, 443])) {
+        throw new IllegalArgumentException()
+    }
+    serviceOrigin = serviceOrigin.replaceAll('/$', '')
+} catch (Exception ignored) {
+    throw new GradleException('SENDRACK_API_ORIGIN must be a public HTTPS origin without credentials, path, query or fragment.')
+}
 // Builds are deliberately unsigned until the existing test signing identity is supplied.
 // The original manual APK build and its signing identity remain independent.
 def stageAssets = tasks.register('stageSendrackAssets', Sync) {
+    inputs.property('serviceOrigin', serviceOrigin)
     from('../../web') {
         include 'index.html', '*.mjs', 'app.js', 'style.css', 'map-controls.css', 'assets/**'
         exclude 'assets/sendrack-studio-scooter.webp'
@@ -36,7 +48,7 @@ def stageAssets = tasks.register('stageSendrackAssets', Sync) {
     into(layout.buildDirectory.dir('generated/sendrack-assets/web'))
     doLast {
         def directory = layout.buildDirectory.dir('generated/sendrack-assets/web').get().asFile
-        new File(directory, 'config.mjs').text = 'export const SERVICE_URL = "https://sendrack-api.onrender.com";\n'
+        new File(directory, 'config.mjs').text = 'export const SERVICE_URL = ' + groovy.json.JsonOutput.toJson(serviceOrigin) + ';\n'
         ['index.html','app.js'].each { name -> def file = new File(directory,name); file.text = file.text.replace('0.7.0', android.defaultConfig.versionName) }
         ['index.html':'sendrack-entry.html','app.js':'sendrack-main.js','style.css':'sendrack-ui.css'].each { source, target -> new File(directory,target).bytes = new File(directory,source).bytes }
     }

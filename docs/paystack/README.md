@@ -49,5 +49,6 @@ Provider tests inject a fake HTTP transport. Workflow tests exercise the local H
 3. [Payouts, refunds, BullMQ and owner reporting](sections/03-payouts-refunds-worker.md)
 4. [Admin Console Payments interface](sections/04-admin-payments.md)
 5. [Mobile sender/operator bidding screens](sections/05-mobile-bidding.md)
+6. [PostgreSQL verification and release preparation](sections/06-release-preparation.md)
 
-Section 3 documents the current separate default-off live gate and worker setup. These backend changes have not been deployed or enabled in production. Section 4 adds the owner console reporting interface. Section 5 adds the mobile web bidding screens; a signed APK build and staging acceptance are still outstanding.
+Section 3 documents the current separate default-off live gate and worker setup. These backend changes have not been deployed or enabled in production. Section 4 adds the owner console reporting interface. Section 5 adds the mobile web bidding screens; Section 6 verifies PostgreSQL and prepares the release; private staging acceptance and a signed APK are still outstanding.

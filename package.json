@@ -21,7 +21,8 @@
     "worker:push": "node server/push/worker.mjs",
     "test:admin-pwa": "node tests/admin-pwa-ui.mjs",
     "worker:payments": "node server/payments/worker.mjs",
-    "test:payments": "node --test --test-isolation=none tests/paystack-provider.test.mjs tests/bidding.test.mjs tests/bidding-http.test.mjs tests/payment-operations.test.mjs"
+    "test:payments": "node --test --test-isolation=none tests/paystack-provider.test.mjs tests/bidding.test.mjs tests/bidding-http.test.mjs tests/payment-operations.test.mjs",
+    "check:payment-release": "node scripts/check-payment-release.mjs"
   },
   "engines": {
     "node": ">=24"

@@ -1,12 +1,5 @@
 # Review the paid web/database plans before applying this Blueprint.
-databases:
-  - name: sendrack-db
-    plan: free
-    region: frankfurt
-    postgresMajorVersion: "17"
-    databaseName: sendrack
-    user: sendrack
-    ipAllowList: []
+# Neon is external. This file does not provision/delete a Render database.
 services:
   - type: web
     name: sendrack-api
@@ -24,16 +17,15 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: DATABASE_URL
-        fromDatabase:
-          name: sendrack-db
-          property: connectionString
-      # Render's private internal database connection. Public connections require TLS.
+        sync: false
+      # Supply the verified DIRECT Neon URL privately after restoring/verifying the export.
+      # Keep the existing TRACKSHIP_IDENTITY_KEY unchanged; never generate a replacement.
       - key: DATABASE_SSL
-        value: disable
+        value: require
       - key: ALLOWED_ORIGINS
         value: https://appassets.trackship.ng
       - key: TRACKSHIP_IDENTITY_KEY
-        generateValue: true
+        sync: false
       - key: TRACKSHIP_ADMIN_TOKEN
         generateValue: true
       - key: ADMIN_USERNAME

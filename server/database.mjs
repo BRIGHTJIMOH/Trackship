@@ -1,3 +1,4 @@
+import {postgresConnectionConfig} from './postgres-config.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {mkdirSync} from 'node:fs';
@@ -20,11 +21,7 @@ export async function openDatabase({env=process.env,dataDir='.data'}={}){
   mkdirSync(dataDir,{recursive:true,mode:0o700});const sqlite=new DatabaseSync(path.join(dataDir,'trackship.sqlite'));sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');sqlite.function('sendrack_normalize',{deterministic:true},value=>String(value||'').trim().toLowerCase().replace(/[^a-z0-9]/g,''));
   return {kind:'sqlite',stats:()=>({kind:'sqlite'}),outsideRequest:fn=>scope.exit(fn),prepare:sql=>{const s=sqlite.prepare(sql);return {get:async(...args)=>s.get(...args),all:async(...args)=>s.all(...args),run:async(...args)=>s.run(...args)};},exec:async sql=>sqlite.exec(sql),close:async()=>sqlite.close(),withRequest:async(method,fn)=>scope.getStore()?fn():exclusive(()=>scope.run({sqlite:true},fn))};
  }
- let url;try{url=new URL(env.DATABASE_URL);}catch{throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL.');}if(!['postgres:','postgresql:'].includes(url.protocol))throw new Error('DATABASE_URL must be a PostgreSQL connection URL.');
- const local=['localhost','127.0.0.1','::1','[::1]'].includes(url.hostname);const sslmode=env.DATABASE_SSL||(local?'disable':'require');if(!['disable','require'].includes(sslmode))throw new Error('DATABASE_SSL must be require or disable.');
- // Driver URL flags must not silently override certificate verification.
- for(const key of ['sslmode','sslcert','sslkey','sslrootcert','uselibpqcompat'])url.searchParams.delete(key);
- const config={connectionString:url.toString(),ssl:sslmode==='require'?{rejectUnauthorized:true}:false,connectionTimeoutMillis:10000,idleTimeoutMillis:30000,statement_timeout:20000,application_name:'sendrack'};
+ const config=postgresConnectionConfig(env);
  const readMax=Number(env.DB_READ_POOL_MAX||6);if(!Number.isSafeInteger(readMax)||readMax<1||readMax>50)throw new Error('DB_READ_POOL_MAX must be an integer from 1 to 50.');
  const pool=new pg.Pool({...config,max:readMax}),writes=new pg.Pool({...config,max:1});let failed=false;
  const onError=()=>{failed=true;};pool.on('error',onError);writes.on('error',onError);

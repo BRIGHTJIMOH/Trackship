@@ -19,6 +19,7 @@ public final class LocalAssetPolicy {
   "/referrals.mjs",
   "/shipment-reactions.mjs",
   "/location-snap.mjs",
+  "/bidding.mjs",
   "/location-card.mjs",
   "/location-preference.mjs",
   "/reaction-options.mjs",

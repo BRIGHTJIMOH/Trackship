@@ -152,6 +152,7 @@ export async function operations(db, {
     version: '0.7.1',
     payments: providers.paymentReady,
     paymentMode: providers.paymentReady ? providers.mode : null,
+    biddingEnabled:env.SENDRACK_BIDDING_ENABLED==='true'&&!walletHolds&&paymentModeAllowed(providers,env),
     sms: providers.smsReady,
     email: Boolean(providers.emailReady),
     identity: providers.identityReady,

@@ -27,6 +27,16 @@ export async function biddingHttp(db,{owner,rider,body,getShipment,putShipment,m
   const match=path.match(/^\/api\/v3\/shipments\/([a-f0-9-]{36})\/(bidding|offers)(?:\/([a-f0-9-]{36})\/accept)?$/);
   if(!match)return false;
   const [,id,section,offerId]=match;
+  if(section==='bidding'&&req.method==='GET'&&!offerId){
+   const sender=await owner(req),row=await db.prepare('SELECT owner FROM shipments WHERE id=?').get(id),s=row?await getShipment(id):null;
+   if(!s||s.testRemoval)fail('Shipment not found.',404);
+   const bid=await db.prepare('SELECT * FROM shipment_bidding WHERE shipment_id=?').get(id),agreement=await db.prepare('SELECT * FROM shipment_agreements WHERE shipment_id=?').get(id);
+   let role='vendor',r=null;
+   if(!sender||row.owner!==sender){r=await rider(req);role='rider';if(agreement?agreement.carrier_id!==r.id:!await eligible(r.id,id))fail('This delivery is not available on your route.',403);}
+   const active=env.SENDRACK_BIDDING_ENABLED==='true'&&!walletHolds&&paymentModeAllowed(providers,env);
+   const projected=agreement?{id:agreement.id,offer_id:agreement.offer_id,carrier_id:agreement.carrier_id,total_kobo:agreement.total_kobo,commission_kobo:agreement.commission_kobo,accepted_at:agreement.accepted_at}:null;
+   send(200,{enabled:active,mode:providers.mode,role,commissionBps:bps,shipment:{id:s.id,code:s.code,description:s.description,origin:s.origin,destination:s.destination,deliveryType:s.deliveryType,status:s.status,defaultKobo:s.payment.amount,paymentStatus:s.payment.status},bidding:bid?{status:bid.status,recommendedKobo:bid.recommended_kobo,expiresAt:bid.expires_at}:null,agreement:projected,canBid:role==='rider'&&r.identity_status==='approved'&&active,canOpen:role==='vendor'&&active&&s.status==='Created'&&!s.payment.reference&&s.payment.status==='unpaid'&&Boolean(s.routeId)&&!Object.keys(s.actors||{}).length,myOffer:role==='rider'?await db.prepare('SELECT id,amount_kobo,status,expires_at FROM shipment_offers WHERE shipment_id=? AND carrier_id=?').get(id,r.id):null});return true;
+  }
   if(!['GET','POST'].includes(req.method)||section==='bidding'&&req.method!=='POST'||offerId&&req.method!=='POST'){send(405,{error:'Method not allowed.'});return true;}
   enabled();
   if(section==='bidding'||offerId){

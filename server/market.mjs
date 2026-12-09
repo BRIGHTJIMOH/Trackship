@@ -1,3 +1,4 @@
+import {paymentModeAllowed} from './payments/mode.mjs';
 import {assertBidDispatch} from './bidding/guards.mjs';
 import {notificationView,reactionAccessible,isReactionPhase} from './push/reaction-notifications.mjs';
 import {matchRiderColumns,normalizeMatch,activeAssignmentCount} from './shipment-index.mjs';
@@ -67,11 +68,13 @@ export async function marketplace(db, {
     createdAt: s.createdAt
   });
   async function notify(s, phase = 'created') {
+    const accepted=await db.prepare('SELECT carrier_id FROM shipment_agreements WHERE shipment_id=?').get(s.id);
     const testAvailable=!walletHolds&&!(providers.paymentReady&&providers.mode==='live')&&await testDispatchMode(db)&&await canTestDispatch(db,s);
     const rows = await db.prepare(`SELECT DISTINCT ${matchRiderColumns(db)} FROM rider_profiles r JOIN rider_match_index m ON m.id=r.id JOIN rider_route_preferences p ON p.rider_id=r.id JOIN rider_route_days d ON d.rider_id=r.id WHERE p.route_id=? AND p.available=1 AND d.day=? AND m.state=? AND m.city=? AND r.identity_status IN ('submitted','approved') AND r.identity_format>=4 AND COALESCE(r.suspended,0)=0`).all(s.routeId||'',lagosDay(),normalizeMatch(s.originState),normalizeMatch(s.origin));
     let count = 0;
     const sends = [];
     for (const r of rows) {
+      if(accepted&&accepted.carrier_id!==r.id)continue;
       if (!(await eligible(r, s))) continue;
       const id = randomUUID();
       const title = phase === 'ready' ? 'Delivery ready for pickup' : 'New shipment in your pickup area';
@@ -89,7 +92,15 @@ export async function marketplace(db, {
    const testMode=!walletHolds&&!(providers.paymentReady&&providers.mode==='live')&&await testDispatchMode(db);
    const all=(await db.prepare(`SELECT DISTINCT s.payload,i.created_at,i.id FROM shipment_index i JOIN shipments s ON s.id=i.id JOIN rider_route_preferences p ON p.route_id=i.route_id WHERE p.rider_id=? AND p.available=1 AND i.removed=0 AND i.workflow=3 AND i.status='Created' AND i.created_at>? ORDER BY i.created_at DESC,i.id DESC LIMIT 200`).all(r.id,new Date(Date.now()-7*86400000).toISOString())).map(row=>JSON.parse(row.payload)),activeCount=await activeAssignmentCount(db,r.id),matched=[],known=recover?new Set((await db.prepare("SELECT shipment_id FROM delivery_notifications WHERE rider_id=? AND account_role='rider' AND phase='created'").all(r.id)).map(n=>n.shipment_id)):null;
    for(const s of all){if((await routeReasons(r,s)).length||dispatchMatchReasons(r,s,{activeCount,capacity:Number(env.TRACKSHIP_RIDER_CAPACITY||5)}).length)continue;
-    const testAvailable=testMode&&await canTestDispatch(db,s);matched.push({...preview(s),testDispatchAvailable:testAvailable});
+    const bid=await db.prepare('SELECT status,recommended_kobo,expires_at FROM shipment_bidding WHERE shipment_id=?').get(s.id);
+    let bidding=null;
+    if(bid){
+     const agreement=await db.prepare('SELECT carrier_id,total_kobo FROM shipment_agreements WHERE shipment_id=?').get(s.id);
+     if(agreement&&agreement.carrier_id!==r.id)continue;
+     if(!agreement&&(env.SENDRACK_BIDDING_ENABLED!=='true'||!paymentModeAllowed(providers,env)||bid.expires_at<=Date.now()))continue;
+     bidding={status:bid.status,recommendedKobo:bid.recommended_kobo,expiresAt:bid.expires_at,totalKobo:agreement?.total_kobo||null,myOffer:await db.prepare('SELECT amount_kobo,status FROM shipment_offers WHERE shipment_id=? AND carrier_id=?').get(s.id,r.id)};
+    }
+    const testAvailable=!bid&&testMode&&await canTestDispatch(db,s);matched.push({...preview(s),bidding,testDispatchAvailable:testAvailable});
     if(recover&&!known.has(s.id)){const ready=['paid','held'].includes(s.payment?.status)||testAvailable;await db.prepare('INSERT OR IGNORE INTO delivery_notifications(id,rider_id,shipment_id,phase,title,body,created) VALUES (?,?,?,?,?,?,?)').run(randomUUID(),r.id,s.id,'created','New shipment in your pickup area',`${s.business} · ${s.origin}, ${s.originState}. ${ready?'Ready to accept.':'Awaiting vendor payment.'} Open SendRack delivery offers.`,Date.now());}
    }return matched;
   }
@@ -104,7 +115,7 @@ export async function marketplace(db, {
   }
   return {
     notify,diagnostics,recover: r=>matchingOffers(r,{recover:true}),
-    async canNotify({riderId,shipmentId,phase}){const s=await getShipment(shipmentId),r=await db.prepare('SELECT '+matchRiderColumns(db)+' FROM rider_profiles r WHERE r.id=?').get(riderId);if(!s||s.testRemoval||!r||r.suspended)return false;if(phase?.startsWith('status:'))return Object.values(s.actors||{}).some(a=>a?.id===riderId)&&(s.events||[]).some(e=>'status:'+(e.id||e.status+':'+e.at)===phase);return Boolean(s.status==='Created'&&await eligible(r,s));},
+    async canNotify({riderId,shipmentId,phase}){const s=await getShipment(shipmentId),r=await db.prepare('SELECT '+matchRiderColumns(db)+' FROM rider_profiles r WHERE r.id=?').get(riderId);if(!s||s.testRemoval||!r||r.suspended)return false;const accepted=await db.prepare('SELECT carrier_id FROM shipment_agreements WHERE shipment_id=?').get(s.id);if(accepted&&accepted.carrier_id!==riderId&&!phase?.startsWith('status:'))return false;if(phase?.startsWith('status:'))return Object.values(s.actors||{}).some(a=>a?.id===riderId)&&(s.events||[]).some(e=>'status:'+(e.id||e.status+':'+e.at)===phase);return Boolean(s.status==='Created'&&await eligible(r,s));},
 
     matchesVehicle:(r,s)=>{try{return vehicleMatches(JSON.parse(r.public_profile||'{}'),s);}catch{return false;}},
     eligible,

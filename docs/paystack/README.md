@@ -41,3 +41,11 @@ node --test --test-isolation=none tests/paystack-provider.test.mjs tests/workflo
 npm test
 
 Provider tests inject a fake HTTP transport. Workflow tests exercise the local HTTP server and database. They verify contracts and safety properties; they do not prove Paystack merchant approval, network access, live settlement or physical Android behavior.
+
+## Implementation sections
+
+1. [Bidding schema and agreement service](sections/01-bidding.md)
+2. [Authenticated offers and checkout](sections/02-offers-checkout.md)
+3. [Payouts, refunds, BullMQ and owner reporting](sections/03-payouts-refunds-worker.md)
+
+Section 3 documents the current separate default-off live gate and worker setup. These backend changes have not been deployed or enabled in production. The existing mobile app still needs bidding screens, and the console needs a frontend for the new financial reporting endpoints.

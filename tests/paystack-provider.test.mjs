@@ -28,3 +28,11 @@ test('Paystack fails closed for missing key, network failures and malformed resp
  }
  assert.equal(providersFromEnv({PAYSTACK_SECRET_KEY:'sk_live_fixture'}).mode,'live');
 });
+
+test('live payment processing requires an explicit separate rollout gate',async()=>{
+ const {paymentModeAllowed}=await import('../server/payments/mode.mjs');
+ assert.equal(paymentModeAllowed({paymentReady:true,mode:'test'},{}),true);
+ assert.equal(paymentModeAllowed({paymentReady:true,mode:'live'},{}),false);
+ assert.equal(paymentModeAllowed({paymentReady:true,mode:'live'},{SENDRACK_PAYMENTS_LIVE_ENABLED:'true'}),true);
+ assert.equal(paymentModeAllowed({paymentReady:false,mode:'live'},{SENDRACK_PAYMENTS_LIVE_ENABLED:'true'}),false);
+});

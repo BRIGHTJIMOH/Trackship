@@ -1,3 +1,5 @@
+> Section 3 adds a separate default-off live-mode gate and the payment worker. Follow Section 3 for current rollout settings; the test-only restriction described below applies to the Section 2 revision.
+
 # Section 2: authenticated offers and locked-price checkout
 
 Branch: feature/paystack-backend-2026-12-09

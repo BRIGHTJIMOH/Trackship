@@ -1,3 +1,4 @@
+import {paymentModeAllowed} from '../payments/mode.mjs';
 import {migrateBidding} from './schema.mjs';
 import {createBiddingService} from './service.mjs';
 import {ProviderError} from '../providers.mjs';
@@ -20,7 +21,7 @@ export async function biddingHttp(db,{owner,rider,body,getShipment,putShipment,m
  function enabled(){
   if(env.SENDRACK_BIDDING_ENABLED!=='true')fail('Bidding is not enabled.',403);
   if(walletHolds)fail('Bidding cannot use mock wallet funding.',409);
-  if(!providers.paymentReady||providers.mode!=='test')fail('This staged bidding release requires Paystack test mode. Live rollout follows payout and refund integration.',503);
+  if(!paymentModeAllowed(providers,env))fail('Bidding requires a configured provider; live mode needs a separate explicit rollout flag.',503);
  }
  return async(req,path,send)=>{
   const match=path.match(/^\/api\/v3\/shipments\/([a-f0-9-]{36})\/(bidding|offers)(?:\/([a-f0-9-]{36})\/accept)?$/);

@@ -1,3 +1,6 @@
+import {paymentModeAllowed} from './payments/mode.mjs';
+import {paymentOperations} from './payments/service.mjs';
+import {paymentAdminHttp} from './payments/http.mjs';
 import {biddingHttp} from './bidding/http.mjs';
 import {bidCheckout,assertBidDispatch} from './bidding/guards.mjs';
 import {locationSnap} from './location-snap.mjs';
@@ -267,8 +270,11 @@ export async function operations(db, {
   await initializeTestDispatch(db);
   const testRemovalAccess=testShipments(db,{authorize:adminAccess.authorize,body,testModeAllowed:!walletControlEnabled&&!(providers.paymentReady&&providers.mode==='live')});
   const bids=await biddingHttp(db,{owner,rider,body,getShipment,putShipment,market,providers,env,walletHolds});
+  const finance=await paymentOperations(db,{providers,env,verifyFunding,getShipment,putShipment});
+  const paymentAdmin=paymentAdminHttp(db,{authorize:adminAccess.authorize,audit:adminAccess.audit,body,finance});
   const router = async function route(req, res, url, send) {
     const path = url.pathname;
+    if(await paymentAdmin(req,url,send))return true;
     if(await bids(req,path,send))return true;
     if(await snap(req,path,send))return true;
     if(await reactions(req,path,send))return true;
@@ -627,7 +633,7 @@ export async function operations(db, {
       if (!row) fail('Shipment not found.', 404);
       const s = JSON.parse(row.payload);
       const agreement=await bidCheckout(db,s);
-      if(agreement&&providers.mode!=='test')fail('Bidding checkout is staged for Paystack test mode only.',503);
+      if(agreement&&!paymentModeAllowed(providers,env))fail('Negotiated checkout is not enabled for this payment environment.',503);
       if(s.payment?.mode==='wallet_mock')fail('This shipment is funded by its wallet hold; no separate checkout is needed.',409);
       if (s.workflowVersion !== 3) fail('Create a new delivery to use the funded workflow.');
       if (!providers.paymentReady) fail('Paystack is not configured on this service.', 503);
@@ -725,6 +731,8 @@ export async function operations(db, {
       } catch {
         fail('Invalid webhook.');
       }
+      if(!event||typeof event!=='object'||typeof event.event!=='string')fail('Invalid webhook.');
+      const stagedTransfer=await finance.receipt(raw,event);
       if (event.event === 'charge.success') {
         const ref = event.data?.reference;
         if (typeof ref !== 'string' || !(await db.prepare('SELECT reference FROM payments WHERE reference=?').get(ref))) {
@@ -738,7 +746,7 @@ export async function operations(db, {
         const paid = await verifyFunding(ref, result);
         await market.notify(paid, 'ready');push.kick();
       }
-      if (['transfer.success', 'transfer.failed', 'transfer.reversed'].includes(event.event)) {
+      if (!stagedTransfer&&['transfer.success', 'transfer.failed', 'transfer.reversed'].includes(event.event)) {
         const ref = event.data?.reference;
         const item = await db.prepare('SELECT * FROM earnings WHERE transfer_ref=?').get(ref);
         if (item) {
@@ -906,7 +914,7 @@ export async function operations(db, {
             const next = append(fresh, 'Delivered', leg, r, 'Recipient confirmed possession with their private delivery code');
             if(walletHolds)await walletHolds.onTransitionInTransaction(db.currentPostgresClient(),fresh,next,{otpVerified:true});
             await putShipment(next);
-            if(next.payment?.mode!=='wallet_mock')await creditEarnings(next);
+            if(next.payment?.mode!=='wallet_mock'){await creditEarnings(next);await finance.stagePayouts(next);}
             return next;
           });
           if(updated.payment?.mode!=='wallet_mock')await autoPayout(updated);
@@ -995,6 +1003,7 @@ export async function operations(db, {
   router.financeAuthorize = req=>adminAccess.authorize(req,{operator:false});
   router.deliveryPush=push;
   router.registerWaitlist=referral.registerWaitlist;
+  router.paymentOperations=finance;
   router.walletPrincipal = async req=>{const v=await accountAccess.vendor(req);if(v){const p=JSON.parse(v.profile||'{}');return {role:'vendor',ownerId:v.id,displayName:p.ownerName||p.businessName||'Your account'};}try{const r=await rider(req);return {role:'rider',ownerId:r.id,displayName:r.display_name||'Your account'};}catch(e){if(e.status===401)return null;throw e;}};
   return router;
 }

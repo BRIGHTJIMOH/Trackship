@@ -299,6 +299,7 @@ export async function createApp({
   server.on('listening',()=>advanced.deliveryPush?.start());
   server.on('close',()=>{runtime.close();server.databaseClosed=Promise.resolve(advanced.deliveryPush?.stop()).then(()=>db.close());});
   server.startBackgroundWorkers=()=>advanced.deliveryPush?.start();server.deliveryPushReady=Boolean(advanced.deliveryPush?.ready);
+  server.paymentOperations=advanced.paymentOperations;
   server.databaseKind=db.kind;
   server.database=db;
   return server;

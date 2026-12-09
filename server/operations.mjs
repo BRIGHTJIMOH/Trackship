@@ -1,3 +1,5 @@
+import {biddingHttp} from './bidding/http.mjs';
+import {bidCheckout,assertBidDispatch} from './bidding/guards.mjs';
 import {locationSnap} from './location-snap.mjs';
 import {websiteTeam} from './website-team.mjs';
 import {isReactionPhase,reactionStillRelevant,reactionAccessible,notificationView} from './push/reaction-notifications.mjs';
@@ -66,7 +68,7 @@ export async function operations(db, {
     return row ? (await hydrateTracking(db,[JSON.parse(row.payload)]))[0] : null;
   };
   let push;
-  const putShipment = async s => {const before=await getShipment(s.id);const result=await db.prepare('UPDATE shipments SET payload=? WHERE id=?').run(JSON.stringify(s),s.id);if(await recordLifecycleNotifications(db,before,s))push?.kick();return result;};
+  const putShipment = async s => {const before=await getShipment(s.id);if(await db.prepare('SELECT id FROM shipment_agreements WHERE shipment_id=?').get(s.id))await bidCheckout(db,s);const result=await db.prepare('UPDATE shipments SET payload=? WHERE id=?').run(JSON.stringify(s),s.id);if(await recordLifecycleNotifications(db,before,s))push?.kick();return result;};
   async function transaction(fn) {
     await db.exec('BEGIN IMMEDIATE');
     try {
@@ -161,12 +163,15 @@ export async function operations(db, {
       const current = await db.prepare('SELECT * FROM payments WHERE reference=?').get(reference);
       if (current.status === 'paid') return await getShipment(current.shipment_id);
       const s = await getShipment(current.shipment_id);
+      const agreement=await bidCheckout(db,s);
+      if(agreement&&current.agreement_id!==agreement.id)fail('Payment does not match the locked agreement.',409);
       if (s.payment.status === 'paid' && s.payment.reference !== reference) fail('This shipment already has a confirmed payment. Contact support about the duplicate charge.', 409);
-      await db.prepare('UPDATE payments SET status=?,provider_id=? WHERE reference=?').run('paid', String(result.id), reference);
+      await db.prepare('UPDATE payments SET status=?,provider_id=?,verified_at=? WHERE reference=?').run('paid', String(result.id),Date.now(), reference);
       const updated = {
         ...s,
         payment: {
           status: 'paid',
+          ...(agreement?{agreementId:agreement.id}:{}),
           mode: current.mode,
           reference,
           amount: current.amount,
@@ -185,6 +190,7 @@ export async function operations(db, {
     }
   }
   async function payoutEntry(entry) {
+    if(await db.prepare('SELECT shipment_id FROM shipment_bidding WHERE shipment_id=?').get(entry.shipment_id))return; // Staged: new payout worker is not yet enabled.
     if (env.TRACKSHIP_ENABLE_PAYOUTS !== 'true' || entry.mode !== 'live' || entry.status !== 'available') return;
     const r = await db.prepare('SELECT * FROM rider_profiles WHERE id=?').get(entry.rider_id);
     if (r?.identity_status !== 'approved' || !r.recipient_code) return;
@@ -260,8 +266,10 @@ export async function operations(db, {
   const contactAccess=deliveryContacts(db,{owner,rider,job});
   await initializeTestDispatch(db);
   const testRemovalAccess=testShipments(db,{authorize:adminAccess.authorize,body,testModeAllowed:!walletControlEnabled&&!(providers.paymentReady&&providers.mode==='live')});
+  const bids=await biddingHttp(db,{owner,rider,body,getShipment,putShipment,market,providers,env,walletHolds});
   const router = async function route(req, res, url, send) {
     const path = url.pathname;
+    if(await bids(req,path,send))return true;
     if(await snap(req,path,send))return true;
     if(await reactions(req,path,send))return true;
     const eventLookup=path.match(/^\/api\/v4\/(vendor|rider)\/notifications\/([a-f0-9-]{36})$/);
@@ -546,7 +554,7 @@ export async function operations(db, {
       if (new Set(Object.values(tokens)).size !== Object.keys(tokens).length) fail('Each handler needs a distinct private dispatch token.');
       const stored = {
         ...s,
-        testRemoval:undefined,
+        testRemoval:undefined,agreementId:undefined,
         id: s.id,
         code: `TS-${s.id.slice(0, 8).toUpperCase()}`,
         business: String(s.business || s.sender).slice(0, 80),
@@ -618,6 +626,8 @@ export async function operations(db, {
       const row = await db.prepare('SELECT payload FROM shipments WHERE id=? AND owner=?').get(paymentRoute[1], merchant);
       if (!row) fail('Shipment not found.', 404);
       const s = JSON.parse(row.payload);
+      const agreement=await bidCheckout(db,s);
+      if(agreement&&providers.mode!=='test')fail('Bidding checkout is staged for Paystack test mode only.',503);
       if(s.payment?.mode==='wallet_mock')fail('This shipment is funded by its wallet hold; no separate checkout is needed.',409);
       if (s.workflowVersion !== 3) fail('Create a new delivery to use the funded workflow.');
       if (!providers.paymentReady) fail('Paystack is not configured on this service.', 503);
@@ -667,6 +677,7 @@ export async function operations(db, {
           });
         });
       }
+      if(agreement)await db.prepare('UPDATE payments SET agreement_id=?,payer_id=?,currency=? WHERE reference=?').run(agreement.id,merchant,'NGN',ref);
       const cached = await db.prepare('SELECT checkout_url FROM payments WHERE reference=?').get(ref);
       if (cached?.checkout_url) {
         send(200, {
@@ -683,7 +694,8 @@ export async function operations(db, {
         reference: ref,
         callback_url: callback.href,
         metadata: {
-          shipment_id: s.id
+          shipment_id: s.id,
+          ...(agreement?{agreement_id:agreement.id}:{})
         }
       });
       let checkout;
@@ -824,6 +836,7 @@ export async function operations(db, {
       }
       if (req.method === 'POST' && jobs[2] === 'actions') {
         const input = await body(req);
+        await assertBidDispatch(db,s.id,r.id,leg);
         if (r.identity_status === 'missing' || r.identity_status === 'rejected') fail('Complete your secure rider identity details before accepting a parcel.', 403);
         if (!['paid','held'].includes(s.payment.status)) fail('The vendor must pay this delivery fee before dispatch.', 409);
         if (input.action === 'report-failed-attempt') {
@@ -902,6 +915,7 @@ export async function operations(db, {
         }
         const updated = await transaction(async () => {
           const fresh = await getShipment(s.id);
+          await assertBidDispatch(db,fresh.id,r.id,leg);
           if (fresh.status !== s.status) fail('Another handler updated this parcel. Refresh it.', 409);
           const assigned = isAccept ? {
             ...fresh,

@@ -5,8 +5,8 @@ const money=value=>{if(!Number.isSafeInteger(value)||value<1||value>100000000)fa
 const identity=value=>{if(typeof value!=='string'||!value||value.length>160)fail('Authenticated identity is required.',401);return value;};
 
 // Authentication adapters must derive senderId/carrierId from sessions, never request JSON.
-// Instantiate only in trusted server code. HTTP routes and checkout wiring follow in section 2.
-export function createBiddingService(db,{commissionBps=1000,clock=Date.now}={}) {
+// Instantiate only in trusted server code; http.mjs supplies eligibility and checkout hooks.
+export function createBiddingService(db,{commissionBps=1000,clock=Date.now,onAccepted=async()=>{},eligible=async()=>true}={}) {
  if(!Number.isSafeInteger(commissionBps)||commissionBps<0||commissionBps>=10000)throw new Error('Commission must be an integer from 0 to 9999 basis points.');
  async function write(fn){return db.withRequest('POST',async()=>{
   await db.exec('BEGIN IMMEDIATE');
@@ -67,8 +67,10 @@ export function createBiddingService(db,{commissionBps=1000,clock=Date.now}={}) 
     const o=await db.prepare('SELECT * FROM shipment_offers WHERE id=? AND shipment_id=?').get(offerId,shipmentId);
     if(!b||b.status!=='open'||b.expires_at<=clock()||!o||o.status!=='pending'||o.expires_at<=clock())fail('The offer is unavailable or expired.',409);
     await carrier(o.carrier_id);
+    if(!await eligible(o.carrier_id,shipmentId))fail('Carrier is no longer eligible for this route.',403);
     const commission=Math.floor(o.amount_kobo*commissionBps/10000),net=o.amount_kobo-commission;
     // Allocation is a trusted SERVER dispatch decision; never accept this list directly from HTTP JSON.
+    if(typeof allocations==='function')allocations=await allocations(o,net);
     if(!Array.isArray(allocations)||allocations.length<1||allocations.length>3)fail('Explicit delivery-leg payout allocations are required.');
     const legs=new Set();let total=0;
     for(const item of allocations){
@@ -81,7 +83,9 @@ export function createBiddingService(db,{commissionBps=1000,clock=Date.now}={}) 
     for(const item of allocations)await db.prepare('INSERT INTO agreement_allocations(id,agreement_id,leg,beneficiary_id,amount_kobo) VALUES(?,?,?,?,?)').run(randomUUID(),id,item.leg,item.beneficiaryId,item.amountKobo);
     await db.prepare("UPDATE shipment_offers SET status=CASE WHEN id=? THEN 'accepted' ELSE 'rejected' END WHERE shipment_id=?").run(o.id,shipmentId);
     await db.prepare("UPDATE shipment_bidding SET status='locked' WHERE shipment_id=?").run(shipmentId);
-    return agreement(shipmentId);
+    const locked=await agreement(shipmentId);
+    await onAccepted(locked);
+    return locked;
    });
   }
  };

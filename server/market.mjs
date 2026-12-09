@@ -1,3 +1,4 @@
+import {assertBidDispatch} from './bidding/guards.mjs';
 import {notificationView,reactionAccessible,isReactionPhase} from './push/reaction-notifications.mjs';
 import {matchRiderColumns,normalizeMatch,activeAssignmentCount} from './shipment-index.mjs';
 const lagosDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -193,6 +194,7 @@ export async function marketplace(db, {
         try {
           s = await getShipment(match[1]);
           if (!s || s.status !== 'Created') fail('Another rider already accepted this delivery.', 409);
+          await assertBidDispatch(db,s.id,r.id,'pickup');
           if (!(await eligible(r, s))) fail('This delivery does not match your identity or pickup area.', 403);
           if(!['paid','held'].includes(s.payment.status)&&!walletHolds&&!(providers.paymentReady&&providers.mode==='live')&&await testDispatchMode(db)&&await canTestDispatch(db,s)){
            s=simulatedDelivery(s,'SendRack test mode');await db.prepare('INSERT INTO admin_audit(id,actor,action,entity,entity_id,summary,created) VALUES (?,?,?,?,?,?,?)').run(randomUUID(),'rider:'+r.id,'shipment.test_dispatch_enabled','shipment',s.id,'Owner-enabled test mode; no payment collected',Date.now());
